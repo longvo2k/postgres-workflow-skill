@@ -10,6 +10,7 @@ One script, `scripts/pg.sh` next to this file. Below, `$S` means
 project's `.envrc` (through direnv) to find the connections.
 
 ```bash
+$S setup                          # interactive: asks each field, saves to ./.envrc (the user runs it)
 $S conns                          # connections configured for this project (no secrets shown)
 $S doctor [-c NAME]               # client, settings, .envrc git-ignored?, live connection test
 $S databases | schemas | tables [PATTERN]
@@ -38,8 +39,11 @@ Each project keeps its own connections in its `.envrc` (see `templates/envrc.exa
 
 On first use in a project, or when a command fails because of setup, run `$S doctor` and fix what it
 reports:
-- No connection: copy the relevant block of `templates/envrc.example` into the project's `.envrc`,
-  ask the user for the host, port, user and database (don't guess them), and have them run `direnv allow`.
+- No connection: ask the user to run the interactive setup from the project folder by typing
+  `! ~/.claude/skills/postgres-workflow/scripts/pg.sh setup` (add `-c staging` for a named connection).
+  It asks for each field (the password hidden, or an `op://` 1Password reference), saves them to
+  `./.envrc`, offers to git-ignore it, runs `direnv allow` and tests the connection. You can't run it
+  yourself, because it needs a terminal. Don't guess hosts, users or databases.
 - Passwords: never ask the user to paste one into the chat, and never print, echo or write one. They go
   in `.envrc` by the user's hand, ideally read from a password manager, such as
   `"$(op read 'op://Vault/Item/password')"` for 1Password, rather than typed in plain text.

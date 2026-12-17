@@ -115,7 +115,7 @@ resolve_common() {
     v="$(cv "${k%%:*}")"; [[ -n "$v" ]] && printf -v "${k#*:}" '%s' "$v"
   done
   SSH_T="$(cv SSH)"; DOCKER="$(cv DOCKER)"; RO="$(cv READONLY)"
-  if [[ -z "$H$url$DOCKER" && "$CONN" != default ]]; then
+  if [[ -z "$H$url$DOCKER" && "$CONN" != default && "$CMD" != setup ]]; then
     die "connection '$CONN' is not configured: set ${PREFIX}HOST, ${PREFIX}URL or ${PREFIX}DOCKER in .envrc, then run: direnv allow"
   fi
   return 0
@@ -179,10 +179,95 @@ psql_run() {
   run psql "${o[@]}" "$@"
 }
 
+# ---------- setup: ask for each field, then save the connection to ./.envrc ----------
+TOOL=postgres-workflow
+SETUP_FIELDS=("HOST|Host (when using SSH: the DB host as the bastion sees it)"
+  "PORT|Port (empty = 5432)"
+  "USER|User"
+  "PASSWORD|Password"
+  "DATABASE|Database"
+  "SSLMODE|SSL mode (disable, require, verify-full; empty = default)"
+  "SSH|SSH bastion, user@host (empty = no tunnel)"
+  "DOCKER|Docker container to run the client in (empty = none)"
+  "READONLY|Read-only: refuse the write command")
+shq() { local s="${1//\'/\'\\\'\'}"; printf "'%s'" "$s"; }
+
+setup_conn() {
+  [[ -t 0 ]] || die "setup asks questions, so run it in a terminal (in Claude Code, type: ! $0 setup)"
+  local f="$PWD/.envrc" name="$CONN" input spec key label cur old hint d
+  read -rp "Connection name (default = used when no -c is given) [$name]: " input
+  name="${input:-$name}"
+  [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] || die "use only letters, digits, - and _ in the name"
+  CONN="$name"; PREFIX="$(conn_prefix "$name")"; resolve
+  echo "Saving to $f as ${PREFIX}* variables."
+  echo "Press Enter to keep what's already in this .envrc, type - to remove a value."
+  local out=()
+  for spec in "${SETUP_FIELDS[@]}"; do
+    key="${spec%%|*}"; label="${spec#*|}"
+    old=""; [[ -f "$f" ]] && old="$(grep -E "^export ${PREFIX}$key=" "$f" | tail -1 || true)"
+    cur="$(cv "$key")"
+    case "$key" in
+      PASSWORD)
+        hint="not set"; [[ -n "$old" ]] && hint="set, Enter keeps it"
+        read -rsp "$label ($hint; hidden; or op://vault/item/field to read it from 1Password): " input; echo >&2 ;;
+      READONLY)
+        d=n; [[ "$cur" == 1 ]] && d=y
+        read -rp "$label y/n [$d]: " input; input="${input:-$d}"
+        case "$input" in
+          y|Y|yes) out+=("export ${PREFIX}READONLY=1") ;;
+          n|N|no) ;;
+          *) die "answer y or n" ;;
+        esac
+        continue ;;
+      *) read -rp "$label [$cur]: " input ;;
+    esac
+    if [[ -z "$input" ]]; then
+      [[ -n "$old" ]] && out+=("$old")
+    elif [[ "$input" == - ]]; then
+      :
+    elif [[ "$key" == PASSWORD && "$input" == op://* ]]; then
+      out+=("export ${PREFIX}$key=\"\$(op read $(shq "$input"))\"")
+    else
+      out+=("export ${PREFIX}$key=$(shq "$input")")
+    fi
+  done
+  ((${#out[@]})) || die "nothing entered, nothing saved"
+
+  echo; echo "Lines to save (password hidden):"
+  printf '  %s\n' "${out[@]}" | sed -E "s/^(  export ${PREFIX}PASSWORD=)'.*'$/\1'********'/"
+  read -rp "Save them to $f? [Y/n] " input
+  if [[ "$input" =~ ^[nN] ]]; then echo "Not saved."; return 0; fi
+
+  local tmp; tmp="$(mktemp)"
+  if [[ -f "$f" ]]; then
+    grep -vE "^export ${PREFIX}(HOST|PORT|USER|PASSWORD|DATABASE|SSLMODE|SSL_MODE|SSH|DOCKER|READONLY)=|^# $TOOL: connection \"$name\"$" "$f" > "$tmp" || true
+  else
+    printf '# direnv: loaded when you cd into this folder. Never commit this file.\nsource_up_if_exists\n' > "$tmp"
+  fi
+  { printf '\n# %s: connection "%s"\n' "$TOOL" "$name"; printf '%s\n' "${out[@]}"; } >> "$tmp"
+  cat -s "$tmp" > "$f"; rm -f "$tmp"; chmod 600 "$f"
+  echo "Saved."
+
+  if git -C "$PWD" rev-parse --is-inside-work-tree >/dev/null 2>&1 && ! git -C "$PWD" check-ignore -q "$f"; then
+    read -rp ".envrc is NOT ignored by git. Add it to .gitignore? [Y/n] " input
+    if [[ ! "$input" =~ ^[nN] ]]; then
+      echo ".envrc" >> "$(git -C "$PWD" rev-parse --show-toplevel)/.gitignore"; echo "Added .envrc to .gitignore."
+    fi
+  fi
+  if command -v direnv >/dev/null 2>&1; then
+    direnv allow "$f"
+    echo; echo "Testing the connection..."
+    env -u WORKFLOW_DIRENV_LOADED direnv exec "$PWD" bash "$0" -c "$name" doctor || echo "The test failed: run setup again to change a value."
+  else
+    echo "direnv is not installed (brew install direnv), so the values won't load automatically."
+  fi
+}
+
 usage() {
   cat <<'EOF'
 Usage: pg.sh [-c NAME] [--csv|--tsv|--json] <command> [args]
 
+  setup                    ask for each field of a connection and save it to ./.envrc
   conns                    list configured connections (no secrets shown)
   doctor                   check the client, the settings, .envrc and the connection
   databases                list databases
@@ -204,6 +289,7 @@ EOF
 
 case "$CMD" in
   help|-h|--help) usage; exit 0 ;;
+  setup) setup_conn; exit 0 ;;
   conns)
     names="$(list_conns)"
     if [[ -z "$names" && -n "${PGHOST:-}${PGDATABASE:-}" ]]; then names=default; fi
