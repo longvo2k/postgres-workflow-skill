@@ -1,0 +1,39 @@
+# PostgreSQL connections for the postgres-workflow skill, loaded by direnv.
+# Put this in each PROJECT's .envrc: every project has its own databases.
+# Never commit it: .envrc must be listed in .gitignore. Run "direnv allow" after each edit.
+
+# Load the parent folder's .envrc too (shared helpers and tokens), if you have one.
+source_up
+
+# ---- default connection: used when no -c NAME is given (usually local dev) ----
+export PG_HOST=127.0.0.1
+export PG_PORT=5432
+export PG_USER=postgres
+export PG_PASSWORD=""
+export PG_DATABASE=myapp_dev
+# export PG_SSLMODE=require            # disable | require | verify-full ...
+
+# Or the whole connection as one URL (percent-encode special characters in the password):
+# export PG_URL="postgresql://user:pass@db.example.com:5432/myapp?sslmode=require"
+
+# Database running in Docker (docker compose)? Run the client inside the container instead,
+# so nothing has to be installed here. Host/port are then as seen from inside the container.
+# export PG_DOCKER=myapp-db-1
+
+# ---- named connection "staging": pg.sh -c staging ... ----
+# Reached through an SSH bastion: the script opens a tunnel for each command and closes it after.
+# HOST is the database host as the bastion sees it.
+# export PG_STAGING_SSH=deploy@bastion.example.com
+# export PG_STAGING_HOST=10.0.1.20
+# export PG_STAGING_PORT=5432
+# export PG_STAGING_USER=readonly
+# export PG_STAGING_PASSWORD="$(op read 'op://Dev/MyApp staging DB/password')"   # from 1Password
+# export PG_STAGING_DATABASE=myapp
+# export PG_STAGING_READONLY=1        # the "write" command is refused on this connection
+
+# ---- named connection "prod": always READONLY=1 ----
+# export PG_PROD_URL="$(op read 'op://Dev/MyApp prod DB/url')"
+# export PG_PROD_READONLY=1
+
+# Use another connection as the default for this folder:
+# export PG_CONNECTION=staging
